@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
-import { GraduationCap, Eye, EyeOff, Zap, Brain, BookOpen } from 'lucide-react';
+import { GraduationCap, Eye, EyeOff, Zap, Brain, BookOpen, Loader2 } from 'lucide-react';
 import { authAPI } from '@/lib/api';
 import { useStore } from '@/store/useStore';
 import toast from 'react-hot-toast';
@@ -13,32 +13,65 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState<'student' | 'faculty' | null>(null);
   const { setUser, setToken } = useStore();
   const router = useRouter();
+
+  const doLogin = async (loginEmail: string, loginPassword: string) => {
+    const { data } = await authAPI.login({ email: loginEmail, password: loginPassword });
+    if (!data.token || !data.user) throw new Error('Invalid response from server');
+    // Save to store and localStorage
+    setToken(data.token);
+    setUser(data.user);
+    localStorage.setItem('studymate_token', data.token);
+    toast.success(`Welcome, ${data.user.name}! 🎉`);
+    // Hard redirect ensures we leave the login page completely
+    window.location.href = '/dashboard';
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) return toast.error('Please fill all fields');
     setLoading(true);
     try {
-      const { data } = await authAPI.login({ email, password });
-      setToken(data.token);
-      setUser(data.user);
-      localStorage.setItem('studymate_token', data.token);
-      toast.success(`Welcome back, ${data.user.name}! 🎉`);
-      router.push('/dashboard');
+      await doLogin(email, password);
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Login failed';
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Login failed. Check credentials.';
       toast.error(msg);
-    } finally {
       setLoading(false);
     }
   };
 
+  const handleDemo = async (role: 'student' | 'faculty') => {
+    setDemoLoading(role);
+    const creds = {
+      student: { email: 'student@demo.com', password: 'demo1234' },
+      faculty: { email: 'faculty@demo.com', password: 'demo1234' },
+    };
+    try {
+      await doLogin(creds[role].email, creds[role].password);
+    } catch {
+      // Demo user might not exist, try to register then login
+      try {
+        await authAPI.register({
+          name: role === 'student' ? 'Demo Student' : 'Demo Faculty',
+          email: creds[role].email,
+          password: creds[role].password,
+          role,
+        });
+        await doLogin(creds[role].email, creds[role].password);
+      } catch (err2: unknown) {
+        const msg = (err2 as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Demo login failed';
+        toast.error(msg);
+        setDemoLoading(null);
+      }
+    }
+  };
+
   const features = [
-    { icon: Brain, label: 'AI-Powered Q&A', color: 'text-purple-400' },
-    { icon: Zap, label: 'Smart Flashcards', color: 'text-yellow-400' },
-    { icon: BookOpen, label: 'Auto Summaries', color: 'text-green-400' },
+    { icon: Brain, label: 'AI-Powered Q&A from your notes', color: 'text-purple-400' },
+    { icon: Zap, label: 'Smart Flashcards & Quizzes', color: 'text-yellow-400' },
+    { icon: BookOpen, label: 'Auto Chapter Summaries', color: 'text-green-400' },
   ];
 
   return (
@@ -47,7 +80,6 @@ export default function LoginPage() {
       <div className="hidden lg:flex lg:w-1/2 relative overflow-hidden" style={{ background: 'var(--bg-sidebar)' }}>
         <div className="absolute inset-0 bg-gradient-to-br from-purple-900/80 to-indigo-900/60" />
         <div className="relative z-10 flex flex-col justify-center px-16 py-12 w-full">
-          {/* Logo */}
           <div className="flex items-center gap-3 mb-16">
             <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-500 to-indigo-500 flex items-center justify-center shadow-lg shadow-purple-500/30">
               <GraduationCap size={24} className="text-white" />
@@ -87,7 +119,6 @@ export default function LoginPage() {
             ))}
           </div>
 
-          {/* Decorative blobs */}
           <div className="absolute top-20 right-10 w-64 h-64 bg-purple-500/20 rounded-full blur-3xl" />
           <div className="absolute bottom-20 left-10 w-64 h-64 bg-indigo-500/20 rounded-full blur-3xl" />
         </div>
@@ -122,7 +153,7 @@ export default function LoginPage() {
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="student@university.edu"
                 className="input"
-                required
+                autoComplete="email"
               />
             </div>
 
@@ -137,7 +168,7 @@ export default function LoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
                   className="input pr-12"
-                  required
+                  autoComplete="current-password"
                 />
                 <button
                   type="button"
@@ -152,18 +183,10 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              disabled={loading}
-              className="btn-primary w-full justify-center py-3 text-base"
+              disabled={loading || !!demoLoading}
+              className="btn-primary w-full justify-center py-3 text-base disabled:opacity-60"
             >
-              {loading ? (
-                <span className="flex items-center gap-2">
-                  <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-                  </svg>
-                  Signing in...
-                </span>
-              ) : 'Sign In →'}
+              {loading ? <><Loader2 size={16} className="animate-spin" /> Signing in...</> : 'Sign In →'}
             </button>
           </form>
 
@@ -174,12 +197,24 @@ export default function LoginPage() {
             </Link>
           </p>
 
-          {/* Demo credentials */}
-          <div className="mt-6 p-4 rounded-xl" style={{ background: 'var(--bg-hover)', border: '1px solid var(--border)' }}>
-            <p className="text-xs font-semibold mb-2" style={{ color: 'var(--text-muted)' }}>🎓 Demo credentials</p>
-            <div className="space-y-1 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-              <p>Student: student@demo.com / demo1234</p>
-              <p>Faculty: faculty@demo.com / demo1234</p>
+          {/* Demo Login Buttons */}
+          <div className="mt-6 p-4 rounded-xl space-y-3" style={{ background: 'var(--bg-hover)', border: '1px solid var(--border)' }}>
+            <p className="text-xs font-semibold text-center" style={{ color: 'var(--text-muted)' }}>🎓 Try Demo — No signup needed</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => handleDemo('student')}
+                disabled={loading || !!demoLoading}
+                className="btn-secondary justify-center py-2.5 text-sm disabled:opacity-60"
+              >
+                {demoLoading === 'student' ? <Loader2 size={14} className="animate-spin" /> : '🎒'} Student Demo
+              </button>
+              <button
+                onClick={() => handleDemo('faculty')}
+                disabled={loading || !!demoLoading}
+                className="btn-primary justify-center py-2.5 text-sm disabled:opacity-60"
+              >
+                {demoLoading === 'faculty' ? <Loader2 size={14} className="animate-spin" /> : '👨‍🏫'} Faculty Demo
+              </button>
             </div>
           </div>
         </motion.div>
